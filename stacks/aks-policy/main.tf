@@ -18,8 +18,7 @@ locals {
   # the platform's own (ESO, external-dns, observability, <zone>-gateway, <zone>-secrets) - as design section 2.7
   # says: their upstream charts set host access, probes and images the platform does not shape.
   # aks-command: `az aks command invoke`'s pod, the break-glass path into a private cluster
-  # dapr-system: the AKS Dapr extension's control plane, a lab trial on aks-terraform's az3 (design D65)
-  platform_namespaces = ["kube-system", "gatekeeper-system", "azure-arc", "azure-extensions-usage-system", "flux-system", "kube-public", "aks-istio-system", "aks-command", "dapr-system"]
+  platform_namespaces = ["kube-system", "gatekeeper-system", "azure-arc", "azure-extensions-usage-system", "flux-system", "kube-public", "aks-istio-system", "aks-command"]
 
   # Built-in definitions whose only effects are Audit and Disabled: never in var.kubernetes_deny
   audit_only = ["k8s-image-integrity", "aks-ssh-disabled", "aks-azure-cni", "aks-workload-identity", "aks-azure-policy-add-on", "aks-private-cluster", "aks-local-accounts-disabled", "aks-encryption-at-host", "aks-cmk-disks"]
