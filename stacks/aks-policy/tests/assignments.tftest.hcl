@@ -200,7 +200,7 @@ run "both_exposures_zones_in_one_subscription" {
   }
   assert {
     condition     = contains(keys(azurerm_policy_definition.kubernetes_mutation), "zone-node-selector-int-fi") && contains(keys(azurerm_policy_definition.kubernetes_mutation), "zone-node-selector-ext-se")
-    error_message = "Internal and external zones share the environment's subscription and clusters (design v5.3): each gets its mutations."
+    error_message = "Internal and external zones share the environment's subscription and clusters (design v5.4): each gets its mutations."
   }
   assert {
     condition     = contains(jsondecode(azurerm_subscription_policy_assignment.aks["k8s-internal-load-balancers"].parameters).excludedNamespaces.value, "ext-fi-gateway") && !contains(jsondecode(azurerm_subscription_policy_assignment.aks["k8s-internal-load-balancers"].parameters).excludedNamespaces.value, "int-fi-gateway")

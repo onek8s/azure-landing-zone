@@ -289,7 +289,7 @@ DESCRIPTION
 variable "firewall_environments" {
   type = map(object({
     # The environment's cells (onek8s/aks-terraform shared/envs/<env>.tfvars, cells.tf): every isolation zone of either
-    # exposure, side by side (design v5.3)
+    # exposure, side by side (design v5.4)
     system_prefixes = list(string) # every cell's snet-system (and snet-apiserver, if a cell has one)
     # The environment's other networks behind the hub: the private endpoints of its vaults and registry
     # (aks-terraform shared/ private_endpoints), routed through labfw like the cells

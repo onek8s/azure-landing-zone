@@ -1,6 +1,6 @@
 # The Firewall Policies of the OneK8s design (section 5.1): one parent policy (the platform's FQDNs, threat
 # intelligence, IDPS and the guard rails between the exposures) and one child policy for the hub's Firewall (every
-# environment's cells, vaults, registry and the zones' allow-lists), Premium. Since design v5.3 the exposure is a
+# environment's cells, vaults, registry and the zones' allow-lists), Premium. Since design v5.4 the exposure is a
 # property of an isolation zone alone (`int-*`, `ext-*`): one hub, one Firewall and one child policy carry the zones
 # of both, and the parent keeps every external zone from the corporate network and the internal zones. Built in every
 # network mode: a policy needs no firewall, and one associated with none (or one) costs nothing, so the lab's
@@ -609,7 +609,7 @@ resource "azurerm_firewall_policy_rule_collection_group" "environment" {
   depends_on = [azurerm_firewall_policy_rule_collection_group.parent_platform, azurerm_firewall_policy_rule_collection_group.build_tenant]
 }
 
-# Design v5.3: the exposure left the hub. The lab's one child policy (the former internal exposure's) and its
+# Design v5.4: the exposure left the hub. The lab's one child policy (the former internal exposure's) and its
 # environment's rule collection group keep their Azure resources and names (firewall_child_policy_name), so labfw's
 # policy is updated in place, never replaced.
 moved {

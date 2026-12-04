@@ -29,7 +29,7 @@ environments = {
 # shared/envs/dev.tfvars - in every cell snet-system the first /24 slot of its address space and each zone the /24 of
 # its index, the pods the /20 of the same index in its pod address space. The lab has one environment, dev, with one
 # cell, dev-int-stateless-az3, and two internal zones (int-se, int-fi); an external zone (ext-<country>) would join the
-# same environment, the parent policy keeping it from the corporate network and the internal zones (design v5.3). Disabling or adding a
+# same environment, the parent policy keeping it from the corporate network and the internal zones (design v5.4). Disabling or adding a
 # country is the zone's entry here, in shared/envs/dev.tfvars (isolation_zones.<zone>.enabled) and in
 # environments/dev/policy.tfvars.
 # SNAT (design section 5.2): every allowed flow that leaves the landing zone's own ranges - the hub and shared networks
@@ -73,7 +73,7 @@ firewall_environments = {
   }
 }
 
-# The child policy keeps the name it had as the internal exposure's (before design v5.3), so labfw's policy is updated
+# The child policy keeps the name it had as the internal exposure's (before design v5.4), so labfw's policy is updated
 # in place and never replaced
 firewall_child_policy_name = "afwp-hub-int-germanywestcentral"
 

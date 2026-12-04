@@ -41,7 +41,7 @@ in prd only. The user's rule: **every policy goes to Deny (enforcement `Default`
 resources** (D82): ALZ assignments in `accelerator/config/policy-deny.yaml` (then `scripts/update-policy-enforcement.sh`,
 `scripts/sync-platform.sh`), AKS rules in `kubernetes_deny`. An assignment that evaluates nothing waits until it has.
 
-**Exposure at the zone level only (design v5.3, 2026-12-04, the user):** one hub Firewall and one child Firewall Policy
+**Exposure at the zone level only (design v5.4, 2026-12-04, the user):** one hub Firewall and one child Firewall Policy
 for every environment (`firewall_environments`, the child named `afwp-hub-int-germanywestcentral` in the lab -
 `firewall_child_policy_name` - so labfw's policy was never replaced), rule collection group `rcg-aks-<env>`, rule files
 in `firewall-applications/<env>/`. A zone's exposure is its name's first part: the corporate network reaches the

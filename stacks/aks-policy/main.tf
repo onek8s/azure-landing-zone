@@ -20,7 +20,7 @@ locals {
   # aks-command: `az aks command invoke`'s pod, the break-glass path into a private cluster
   platform_namespaces = ["kube-system", "gatekeeper-system", "azure-arc", "azure-extensions-usage-system", "flux-system", "kube-public", "aks-istio-system", "aks-command"]
 
-  # The namespaces whose gateway Service is a public load balancer: every external zone's gateway (design v5.3: the
+  # The namespaces whose gateway Service is a public load balancer: every external zone's gateway (design v5.4: the
   # exposure is the zone's, so internal and external zones share the clusters) and the platform gateway of a cell that
   # takes Flux's webhook. Every other LoadBalancer Service stays internal.
   public_gateway_namespaces = concat([for zone in var.isolation_zones : "${zone}-gateway" if startswith(zone, "ext-")], ["platform-gateway"])
