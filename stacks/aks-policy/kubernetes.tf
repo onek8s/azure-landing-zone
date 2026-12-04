@@ -45,7 +45,7 @@ locals {
   # the definition otherwise): `defaults`.
   k8s_templates = {
     no-persistent-storage = { api_groups = ["", "storage.k8s.io"], kinds = ["Pod", "PersistentVolume", "PersistentVolumeClaim", "StorageClass"], parameters = {} }
-    portable-storage-only = { api_groups = [""], kinds = ["Pod", "PersistentVolumeClaim"], parameters = { storageClassName = "String" } }
+    portable-storage-only = { api_groups = [""], kinds = ["Pod", "PersistentVolumeClaim"], parameters = { storageClassName = "String", zones = "Array" }, defaults = { zones = [] } }
     zone-placement        = { api_groups = [""], kinds = ["Pod", "Namespace"], parameters = { zones = "Array" } }
     placement-labels      = { api_groups = [""], kinds = ["Pod"], parameters = { allowedArchitectures = "Array", allowedCapacities = "Array", allowedAccelerators = "Array" }, defaults = { allowedAccelerators = [] } }
     app-egress            = { api_groups = ["", "cilium.io", "networking.k8s.io"], kinds = ["Pod", "CiliumNetworkPolicy", "NetworkPolicy"], parameters = {} }
@@ -84,7 +84,7 @@ locals {
       template    = "portable-storage-only"
       clusters    = "stateful"
       excluded    = local.kubernetes_excluded_namespaces
-      values      = { storageClassName = "portable-disk" }
+      values      = { storageClassName = "portable-disk", zones = var.isolation_zones }
       always_deny = true
     }
     zone-placement = {

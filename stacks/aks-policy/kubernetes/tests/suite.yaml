@@ -48,6 +48,18 @@ tests:
     object: portable-storage-only/other-class-refused.yaml
     assertions:
     - violations: 1
+  - name: other-zone-class-refused
+    object: portable-storage-only/other-zone-class-refused.yaml
+    assertions:
+    - violations: 1
+  - name: unzoned-class-refused
+    object: portable-storage-only/unzoned-class-refused.yaml
+    assertions:
+    - violations: 1
+  - name: no-zone-refused
+    object: portable-storage-only/no-zone-refused.yaml
+    assertions:
+    - violations: 1
   - name: no-class-refused
     object: portable-storage-only/no-class-refused.yaml
     assertions:

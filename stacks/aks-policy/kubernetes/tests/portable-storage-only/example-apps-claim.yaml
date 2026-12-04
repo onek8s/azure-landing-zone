@@ -11,4 +11,4 @@ spec:
   resources:
     requests:
       storage: 1Gi
-  storageClassName: portable-disk
+  storageClassName: portable-disk-ext-fi
