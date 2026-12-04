@@ -13,9 +13,8 @@ It implements **phase 1 (Foundation)** of the
 [implementation project](https://github.com/onek8s/onek8s.github.io/blob/main/archive/7.1-implementation-project-and-acceptance-testing.md):
 a separate build tenant with management, hub and `sub-aks-dev`, pipelines with OIDC, all Azure Policy assignments in
 audit mode and a client VNet that simulates the corporate network, in **germanywestcentral** (since 2026-10-15; the
-accelerator bootstrap stays in swedencentral). `sub-aks-dev` plays the design's internal dev subscription
-`sub-aks-dev-int` (decision D52: internal and external workloads have a subscription and clusters each); the build
-tenant has no external one now. The dev environment's cluster - one internal stateless cell
+accelerator bootstrap stays in swedencentral). `sub-aks-dev` is the design's dev subscription, which
+holds internal and external isolation zones alike (design v5.4); the lab runs internal zones only. The dev environment's cluster - one stateless cell
 `aks-dev-int-stateless-az3` (Azure CNI Pod Subnet) with Sweden's zone `int-se`, its network and Key Vaults - is
 [aks-terraform](https://github.com/onek8s/aks-terraform)'s, created and deleted by its pipeline in `sub-aks-dev` with
 this repository's dev apply identity, and routed through labfw in the hub (network mode `labfw`).

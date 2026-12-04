@@ -1,9 +1,11 @@
-# The Firewall Policies of OneK8s design decision D53: one parent policy (the platform's FQDNs, threat
-# intelligence, IDPS and the guard rails between the exposures) and a child policy per exposure (its cells,
-# vaults, registry and the zones' allow-lists), Premium. Built in every network mode: a policy needs no
-# firewall, and one associated with none (or one) costs nothing, so the lab's `sandbox` mode keeps the
-# rules reviewable in the Azure portal (Firewall Manager > Azure Firewall Policies) until `firewall` mode
-# associates each exposure's hub Firewall with its child policy (V22). TLS inspection is not configured:
+# The Firewall Policies of the OneK8s design (section 5.1): one parent policy (the platform's FQDNs, threat
+# intelligence, IDPS and the guard rails between the exposures) and one child policy for the hub's Firewall (every
+# environment's cells, vaults, registry and the zones' allow-lists), Premium. Since design v5.4 the exposure is a
+# property of an isolation zone alone (`int-*`, `ext-*`): one hub, one Firewall and one child policy carry the zones
+# of both, and the parent keeps every external zone from the corporate network and the internal zones. Built in every
+# network mode: a policy needs no firewall, and one associated with none (or one) costs nothing, so the lab's
+# `sandbox` mode keeps the rules reviewable in the Azure portal (Firewall Manager > Azure Firewall Policies) until
+# `firewall` mode associates the hub Firewall with the child policy (V22). TLS inspection is not configured:
 # it needs an intermediate CA in a Key Vault and the policy's own identity.
 #
 # Azure evaluates a parent's rule collection groups before any of the child's, whatever their priority,
@@ -16,24 +18,22 @@
 locals {
   firewall_policies = var.firewall_policies_enabled
 
-  # "<env>-<exposure>" => the environment's spokes of that exposure
-  firewall_spokes = !local.firewall_policies ? {} : merge([
-    for exposure, e in var.firewall_exposures : {
-      for env, s in e.environments : "${env}-${exposure}" => merge(s, { env = env, exposure = exposure, corporate = e.corporate })
-    }
-  ]...)
+  # "<env>" => the environment's cells (its spoke), every zone of either exposure
+  firewall_spokes = !local.firewall_policies ? {} : {
+    for env, s in var.firewall_environments : env => merge(s, { env = env })
+  }
 
   # "<env>-<zone>" => the isolation zone's prefixes in every cell of its environment
   firewall_zones = merge([
     for key, s in local.firewall_spokes : {
-      for zone, z in s.zones : "${s.env}-${zone}" => merge(z, { spoke = key, zone = zone })
+      for zone, z in s.zones : "${s.env}-${zone}" => merge(z, { spoke = key, zone = zone, exposure = split("-", zone)[0] })
     }
   ]...)
 
   firewall_all_cells = [for key, s in local.firewall_spokes : azurerm_ip_group.policy_cells[key].id]
 
   # Per application, what it may reach outside the landing zone (design section 5.2): one file per application namespace,
-  # firewall-applications/<env>-<exposure>/<namespace>.yaml - written by the egress agent's pull requests
+  # firewall-applications/<env>/<namespace>.yaml - written by the egress agent's pull requests
   # (onek8s/aks-ai-agents) from the flows the firewall denied, reviewed by the platform and security. The source
   # is the application's zone (its pods have addresses of the zone's pod subnet): the rule's name says whose it is.
   firewall_application_files = !local.firewall_policies ? [] : [
@@ -59,13 +59,14 @@ locals {
     ]...)
   }
 
-  # "<env>-<exposure>" => what its cells may never reach: the other exposures' cells, and the corporate network
-  # unless the exposure has the corporate path
+  # "<env>-<zone>" => what an external zone may never reach (R1): the corporate network and every internal zone, of
+  # any environment. Internal zones need no guard rail of their own: a zone reaches nothing its rules do not name.
+  firewall_internal_zones = [for key, z in local.firewall_zones : key if z.exposure == "int"]
   firewall_guard_rails = {
-    for key, s in local.firewall_spokes : key => concat(
-      [for other, o in local.firewall_spokes : azurerm_ip_group.policy_cells[other].id if o.exposure != s.exposure],
-      s.corporate ? [] : [azurerm_ip_group.policy_client[0].id],
-    ) if !s.corporate || length([for o in values(local.firewall_spokes) : o if o.exposure != s.exposure]) > 0
+    for key, z in local.firewall_zones : key => concat(
+      [azurerm_ip_group.policy_client[0].id],
+      [for internal in local.firewall_internal_zones : azurerm_ip_group.policy_zone[internal].id],
+    ) if z.exposure == "ext"
   }
 }
 
@@ -87,7 +88,7 @@ resource "azurerm_ip_group" "policy_management" {
   tags                = var.tags
 }
 
-# The simulated corporate network: no exposure without `corporate` may reach it
+# The simulated corporate network: no external zone may reach it
 resource "azurerm_ip_group" "policy_client" {
   provider            = azurerm.connectivity
   count               = local.firewall_policies ? 1 : 0
@@ -98,7 +99,7 @@ resource "azurerm_ip_group" "policy_client" {
   tags                = var.tags
 }
 
-# Every node subnet and load balancer subnet of an environment's cells of one exposure
+# Every node subnet and load balancer subnet of an environment's cells
 resource "azurerm_ip_group" "policy_cells" {
   provider            = azurerm.connectivity
   for_each            = local.firewall_policies ? local.firewall_spokes : {}
@@ -154,10 +155,11 @@ resource "azurerm_firewall_policy" "parent" {
   tags = var.tags
 }
 
-resource "azurerm_firewall_policy" "exposure" {
+# The hub Firewall's policy: every environment's rule collection group under the parent
+resource "azurerm_firewall_policy" "child" {
   provider                 = azurerm.connectivity
-  for_each                 = local.firewall_policies ? var.firewall_exposures : {}
-  name                     = "afwp-hub-${each.key}-${var.location}"
+  count                    = local.firewall_policies ? 1 : 0
+  name                     = coalesce(var.firewall_child_policy_name, "afwp-hub-aks-${var.location}")
   resource_group_name      = azurerm_resource_group.firewall_policies[0].name
   location                 = var.location
   sku                      = "Premium"
@@ -183,8 +185,8 @@ resource "azurerm_firewall_policy_rule_collection_group" "parent_platform" {
   firewall_policy_id = azurerm_firewall_policy.parent[0].id
   priority           = 100
 
-  # D53: no route between the exposures, and none from an exposure without the corporate path to the
-  # corporate network. Here in the parent, so no child policy can allow it.
+  # R1: no external zone reaches the corporate network or an internal zone. Here in the parent, network rules, so
+  # no child policy's rule - an application rule to an internal zone's published name included - can allow it.
   dynamic "network_rule_collection" {
     for_each = length(local.firewall_guard_rails) > 0 ? [1] : []
     content {
@@ -197,7 +199,7 @@ resource "azurerm_firewall_policy_rule_collection_group" "parent_platform" {
         content {
           name                  = "${rule.key}-isolation"
           protocols             = ["Any"]
-          source_ip_groups      = [azurerm_ip_group.policy_cells[rule.key].id]
+          source_ip_groups      = [azurerm_ip_group.policy_zone[rule.key].id]
           destination_ip_groups = rule.value
           destination_ports     = ["*"]
         }
@@ -333,13 +335,13 @@ resource "azurerm_firewall_policy_rule_collection_group" "parent_platform" {
   }
 }
 
-# One rule collection group per environment in its exposure's child policy
-resource "azurerm_firewall_policy_rule_collection_group" "exposure_environment" {
+# One rule collection group per environment in the child policy
+resource "azurerm_firewall_policy_rule_collection_group" "environment" {
   provider           = azurerm.connectivity
   for_each           = local.firewall_policies ? local.firewall_spokes : {}
-  name               = "rcg-aks-${each.value.env}"
-  firewall_policy_id = azurerm_firewall_policy.exposure[each.value.exposure].id
-  priority           = 300 + index(sort(keys(var.firewall_exposures[each.value.exposure].environments)), each.value.env) * 10
+  name               = "rcg-aks-${each.key}"
+  firewall_policy_id = azurerm_firewall_policy.child[0].id
+  priority           = 300 + index(sort(keys(var.firewall_environments)), each.key) * 10
 
   # Runners and jump host -> the environment's private endpoints and entry points (smoke tests)
   network_rule_collection {
@@ -380,14 +382,14 @@ resource "azurerm_firewall_policy_rule_collection_group" "exposure_environment" 
     }
 
     # The corporate network (the client VNet) -> the internal zones' gateways (their internal load balancers in
-    # snet-<zone>-ilb), only in the exposure with the corporate path
+    # snet-<zone>-ilb); an external zone is reached from the internet alone
     dynamic "rule" {
-      for_each = each.value.corporate ? [1] : []
+      for_each = length([for zone in keys(each.value.zones) : zone if startswith(zone, "int-")]) > 0 ? [1] : []
       content {
         name                  = "corporate-to-zones"
         protocols             = ["TCP"]
         source_ip_groups      = [azurerm_ip_group.policy_client[0].id]
-        destination_ip_groups = [for zone in keys(each.value.zones) : azurerm_ip_group.policy_zone["${each.value.env}-${zone}"].id]
+        destination_ip_groups = [for zone in keys(each.value.zones) : azurerm_ip_group.policy_zone["${each.value.env}-${zone}"].id if startswith(zone, "int-")]
         destination_ports     = ["443"]
       }
     }
@@ -504,7 +506,7 @@ resource "azurerm_firewall_policy_rule_collection_group" "exposure_environment" 
       }
     }
 
-    # The Grafana collectors run on every node (D48); an internal exposure uses its hub's private endpoint instead
+    # The Grafana collectors run on every node (D48); with the hub's private endpoint the list is empty
     dynamic "rule" {
       for_each = length(each.value.observability_fqdns) > 0 ? [1] : []
       content {
@@ -599,10 +601,23 @@ resource "azurerm_firewall_policy_rule_collection_group" "exposure_environment" 
           alltrue([for e in app.egress : can(regex("^(\\*\\.)?([a-z0-9-]+\\.)+[a-z]{2,}$", lower(e.fqdn))) && contains(["https", "http"], lower(try(e.protocol, "https")))])
         )
       ])
-      error_message = "Every firewall-applications/${each.key}/<namespace>.yaml names a zone of ${each.key}, a namespace <zone>-<app>, and at least one egress entry with an fqdn (a name, or *. and a name) and protocol https or http."
+      error_message = "Every firewall-applications/${each.key}/<namespace>.yaml names a zone of environment ${each.key}, a namespace <zone>-<app>, and at least one egress entry with an fqdn (a name, or *. and a name) and protocol https or http."
     }
   }
 
   # The parent's groups first: Azure refuses parallel writes within one policy hierarchy
   depends_on = [azurerm_firewall_policy_rule_collection_group.parent_platform, azurerm_firewall_policy_rule_collection_group.build_tenant]
+}
+
+# Design v5.4: the exposure left the hub. The lab's one child policy (the former internal exposure's) and its
+# environment's rule collection group keep their Azure resources and names (firewall_child_policy_name), so labfw's
+# policy is updated in place, never replaced.
+moved {
+  from = azurerm_firewall_policy.exposure["int"]
+  to   = azurerm_firewall_policy.child[0]
+}
+
+moved {
+  from = azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-int"]
+  to   = azurerm_firewall_policy_rule_collection_group.environment["dev"]
 }

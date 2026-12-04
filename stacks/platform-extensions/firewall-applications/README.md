@@ -1,15 +1,16 @@
 # Firewall rules per application (design D59)
 
 What each application may reach outside the landing zone, one file per application namespace:
-`<env>-<exposure>/<namespace>.yaml` (`dev-int/int-se-example.yaml`). `main.firewall.policies.tf` turns each into
-application rules of its environment's rule collection group in the exposure's child Firewall Policy
-(`<env>-<exposure>-applications`, priority 400), named `<namespace>-<protocol>-<port>`, from the application's zone
+`<env>/<namespace>.yaml` (`dev/int-se-example.yaml`). `main.firewall.policies.tf` turns each into
+application rules of its environment's rule collection group in the child Firewall Policy
+(`<env>-applications`, priority 400), named `<namespace>-<protocol>-<port>`, from the application's zone
 (the zone's IP group: the firewall tells zones apart by their subnets, not applications within one). A destination
 is any name the application calls as a client: an API on the internet, a PaaS endpoint, or another zone's published
-name (`<app>.<zone>.<env>.onek8s.lol`, the entry point of that zone's gateway) - zones are never connected directly,
+name (`<app>.<zone>.<env>.onek8s.lol`, the entry point of that zone's gateway; an external zone never an internal
+zone's, which the parent policy denies) - zones are never connected directly,
 and the firewall proxies an application rule from its own address, so the other zone's gateway answers through the hub.
 The environment's published names (`published_domain`, `*.dev.onek8s.lol`) that no file names are refused by the
-last collection, `<env>-<exposure>-published-names-deny` (priority 500): the firewall resets such a connection at once.
+last collection, `<env>-published-names-deny` (priority 500): the firewall resets such a connection at once.
 
 ```yaml
 zone: int-se                      # the zone the namespace is in; the namespace must be <zone>-<app>

@@ -20,6 +20,11 @@ locals {
   # aks-command: `az aks command invoke`'s pod, the break-glass path into a private cluster
   platform_namespaces = ["kube-system", "gatekeeper-system", "azure-arc", "azure-extensions-usage-system", "flux-system", "kube-public", "aks-istio-system", "aks-command"]
 
+  # The namespaces whose gateway Service is a public load balancer: every external zone's gateway (design v5.4: the
+  # exposure is the zone's, so internal and external zones share the clusters) and the platform gateway of a cell that
+  # takes Flux's webhook. Every other LoadBalancer Service stays internal.
+  public_gateway_namespaces = concat([for zone in var.isolation_zones : "${zone}-gateway" if startswith(zone, "ext-")], ["platform-gateway"])
+
   # Built-in definitions whose only effects are Audit and Disabled: never in var.kubernetes_deny
   audit_only = ["k8s-image-integrity", "aks-ssh-disabled", "aks-azure-cni", "aks-workload-identity", "aks-azure-policy-add-on", "aks-private-cluster", "aks-local-accounts-disabled", "aks-encryption-at-host", "aks-cmk-disks"]
 
@@ -97,10 +102,10 @@ locals {
     }
     k8s-internal-load-balancers = {
       id          = "/providers/Microsoft.Authorization/policyDefinitions/3fc4dc25-5baf-40d8-9b05-7fe74c1bc64e"
-      description = "LoadBalancer Services only internal"
+      description = "LoadBalancer Services only internal, but the external zones' gateways"
       parameters = {
         effect             = { value = "Audit" }
-        excludedNamespaces = { value = local.platform_namespaces }
+        excludedNamespaces = { value = concat(local.platform_namespaces, local.public_gateway_namespaces) }
       }
     }
     k8s-image-integrity = {

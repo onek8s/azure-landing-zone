@@ -208,43 +208,49 @@ run "firewall_policies_without_firewall" {
   command = plan
 
   variables {
-    network_mode = "sandbox"
-    firewall_exposures = {
-      ext = {
-        environments = {
-          dev = {
-            system_prefixes     = ["172.21.0.0/24", "172.21.16.0/24"]
-            platform_key_vault  = "kv-onek8s-dev-platform"
-            container_registry  = "acronek8sdev"
-            observability_fqdns = ["*.grafana.net"]
-            zones = {
-              ext-fi = { prefixes = ["172.21.3.0/24", "172.21.19.0/24"], key_vault = "kv-onek8s-dev-ext-fi", fqdn_allow_list = ["api.github.com"] }
-              ext-se = { prefixes = ["172.21.4.0/24", "172.21.20.0/24"], key_vault = "kv-onek8s-dev-ext-se" }
-            }
-          }
+    network_mode              = "sandbox"
+    firewall_applications_dir = "tests/firewall-applications"
+    firewall_environments = {
+      dev = {
+        system_prefixes     = ["172.21.0.0/24", "172.21.16.0/24"]
+        platform_key_vault  = "kv-onek8s-dev-platform"
+        container_registry  = "acronek8sdev"
+        observability_fqdns = ["*.grafana.net"]
+        zones = {
+          int-se = { prefixes = ["172.21.1.0/24", "172.21.17.0/24"], key_vault = "kv-onek8s-dev-int-se" }
+          ext-fi = { prefixes = ["172.21.3.0/24", "172.21.19.0/24"], key_vault = "kv-onek8s-dev-ext-fi", fqdn_allow_list = ["api.github.com"] }
+          ext-se = { prefixes = ["172.21.4.0/24", "172.21.20.0/24"], key_vault = "kv-onek8s-dev-ext-se" }
         }
       }
     }
   }
 
   assert {
-    condition     = length(azurerm_firewall_policy.parent) == 1 && azurerm_firewall_policy.parent[0].sku == "Premium" && keys(azurerm_firewall_policy.exposure) == ["ext"]
-    error_message = "sandbox mode still builds the parent policy and the ext child policy."
+    condition     = length(azurerm_firewall_policy.parent) == 1 && azurerm_firewall_policy.parent[0].sku == "Premium" && length(azurerm_firewall_policy.child) == 1
+    error_message = "sandbox mode still builds the parent policy and the one child policy, whatever the zones' exposures."
   }
 
   assert {
-    condition     = length(azurerm_ip_group.policy_cells["dev-ext"].cidrs) == 6 && toset(azurerm_ip_group.policy_zone["dev-ext-fi"].cidrs) == toset(["172.21.3.0/24", "172.21.19.0/24"])
-    error_message = "IP groups of the cells' real prefixes."
+    condition     = length(azurerm_ip_group.policy_cells["dev"].cidrs) == 8 && toset(azurerm_ip_group.policy_zone["dev-ext-fi"].cidrs) == toset(["172.21.3.0/24", "172.21.19.0/24"])
+    error_message = "IP groups of the cells' real prefixes: one for the environment's cells, every zone of both exposures in it."
   }
 
   assert {
-    condition     = anytrue([for c in azurerm_firewall_policy_rule_collection_group.parent_platform[0].network_rule_collection : c.action == "Deny" && c.priority == 100])
-    error_message = "the parent denies ext -> the corporate network."
+    condition = (
+      toset(flatten([for c in azurerm_firewall_policy_rule_collection_group.parent_platform[0].network_rule_collection : [for r in c.rule : r.name] if c.action == "Deny" && c.priority == 100])) == toset(["dev-ext-fi-isolation", "dev-ext-se-isolation"]) &&
+      alltrue(flatten([for c in azurerm_firewall_policy_rule_collection_group.parent_platform[0].network_rule_collection : [for r in c.rule : length(r.destination_ip_groups) == 2] if c.action == "Deny"]))
+    )
+    error_message = "the parent denies every external zone the corporate network and the internal zones (R1), and the internal zones nothing."
   }
 
   assert {
-    condition     = length([for c in azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-ext"].application_rule_collection : c if c.name == "dev-ext-zones"]) == 1
+    condition     = length([for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].application_rule_collection : c if c.name == "dev-zones"]) == 1
     error_message = "a zone allow-list collection when a zone has an allow-list."
+  }
+
+  assert {
+    condition     = [for r in one([for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].network_rule_collection : c if c.name == "dev-network"]).rule : length(r.destination_ip_groups) if r.name == "corporate-to-zones"] == [1]
+    error_message = "the corporate network reaches the internal zones' gateways only."
   }
 }
 
@@ -255,18 +261,13 @@ run "firewall_rules_per_application" {
     network_mode                 = "sandbox"
     firewall_applications_dir    = "tests/firewall-applications"
     firewall_snat_private_ranges = ["10.0.0.0/16", "172.16.0.0/12", "100.64.0.0/10"]
-    firewall_exposures = {
-      int = {
-        corporate = true
-        environments = {
-          dev = {
-            system_prefixes    = ["172.22.16.0/24", "100.64.0.0/20"]
-            platform_key_vault = "kv-onek8s-gwc-platform"
-            published_domain   = "dev.onek8s.lol"
-            zones = {
-              int-se = { prefixes = ["172.22.18.0/24", "100.64.32.0/20"], key_vault = "kv-onek8s-gwc-int-se" }
-            }
-          }
+    firewall_environments = {
+      dev = {
+        system_prefixes    = ["172.22.16.0/24", "100.64.0.0/20"]
+        platform_key_vault = "kv-onek8s-gwc-platform"
+        published_domain   = "dev.onek8s.lol"
+        zones = {
+          int-se = { prefixes = ["172.22.18.0/24", "100.64.32.0/20"], key_vault = "kv-onek8s-gwc-int-se" }
         }
       }
     }
@@ -274,25 +275,25 @@ run "firewall_rules_per_application" {
 
   assert {
     condition = [
-      for c in azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-int"].application_rule_collection : "${c.priority} ${c.action} ${join(",", flatten(c.rule[*].destination_fqdns))}" if c.name == "dev-int-published-names-deny"
+      for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].application_rule_collection : "${c.priority} ${c.action} ${join(",", flatten(c.rule[*].destination_fqdns))}" if c.name == "dev-published-names-deny"
     ] == ["500 Deny *.dev.onek8s.lol"]
     error_message = "The environment's published names are refused last, after the applications' own rules (priority 400)."
   }
   assert {
     condition = (
-      [for c in azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-int"].application_rule_collection : c.priority if c.name == "dev-int-applications"] == [400] &&
-      toset([for c in azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-int"].application_rule_collection : c.rule[*].name if c.name == "dev-int-applications"][0]) == toset(["int-se-example-https-443", "int-se-example-http-80"])
+      [for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].application_rule_collection : c.priority if c.name == "dev-applications"] == [400] &&
+      toset([for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].application_rule_collection : c.rule[*].name if c.name == "dev-applications"][0]) == toset(["int-se-example-https-443", "int-se-example-http-80"])
     )
     error_message = "One application rule per application, protocol and port, in a collection of its own."
   }
   assert {
     condition = [
-      for r in [for c in azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-int"].application_rule_collection : c.rule if c.name == "dev-int-applications"][0] : r.destination_fqdns if r.name == "int-se-example-https-443"
+      for r in [for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].application_rule_collection : c.rule if c.name == "dev-applications"][0] : r.destination_fqdns if r.name == "int-se-example-https-443"
     ][0] == tolist(["*.example.org", "api.open-meteo.com"])
     error_message = "The application's HTTPS destinations, sorted; files of other environments are ignored."
   }
   assert {
-    condition     = tolist(azurerm_firewall_policy.parent[0].private_ip_ranges) == tolist(["10.0.0.0/16", "172.16.0.0/12", "100.64.0.0/10"]) && tolist(azurerm_firewall_policy.exposure["int"].private_ip_ranges) == tolist(["10.0.0.0/16", "172.16.0.0/12", "100.64.0.0/10"])
+    condition     = tolist(azurerm_firewall_policy.parent[0].private_ip_ranges) == tolist(["10.0.0.0/16", "172.16.0.0/12", "100.64.0.0/10"]) && tolist(azurerm_firewall_policy.child[0].private_ip_ranges) == tolist(["10.0.0.0/16", "172.16.0.0/12", "100.64.0.0/10"])
     error_message = "Both policies translate everything that leaves the landing zone's ranges."
   }
 }
@@ -303,22 +304,18 @@ run "firewall_rules_per_application_refuse_a_namespace_of_another_zone" {
   variables {
     network_mode              = "sandbox"
     firewall_applications_dir = "tests/firewall-applications"
-    firewall_exposures = {
-      int = {
-        environments = {
-          dev = {
-            system_prefixes    = ["100.64.0.0/20"]
-            platform_key_vault = "kv-onek8s-gwc-platform"
-            zones = {
-              int-fi = { prefixes = ["100.64.16.0/20"], key_vault = "kv-onek8s-gwc-int-fi" }
-            }
-          }
+    firewall_environments = {
+      dev = {
+        system_prefixes    = ["100.64.0.0/20"]
+        platform_key_vault = "kv-onek8s-gwc-platform"
+        zones = {
+          int-fi = { prefixes = ["100.64.16.0/20"], key_vault = "kv-onek8s-gwc-int-fi" }
         }
       }
     }
   }
 
-  expect_failures = [azurerm_firewall_policy_rule_collection_group.exposure_environment]
+  expect_failures = [azurerm_firewall_policy_rule_collection_group.environment]
 }
 
 run "firewall_policies_off" {
@@ -330,7 +327,7 @@ run "firewall_policies_off" {
   }
 
   assert {
-    condition     = length(azurerm_firewall_policy.parent) == 0 && length(azurerm_firewall_policy.exposure) == 0 && length(azurerm_resource_group.firewall_policies) == 0
+    condition     = length(azurerm_firewall_policy.parent) == 0 && length(azurerm_firewall_policy.child) == 0 && length(azurerm_resource_group.firewall_policies) == 0
     error_message = "no policies when turned off."
   }
 }
@@ -338,7 +335,7 @@ run "firewall_policies_off" {
 run "labfw_mode" {
   command = plan
 
-  # The lab's settings (terraform.tfvars): the internal exposure's child policy, the spokes on labfw's DNS proxy
+  # The lab's settings (terraform.tfvars): the child policy, the spokes on labfw's DNS proxy
   variables {
     network_mode = "labfw"
   }
@@ -363,7 +360,7 @@ run "labfw_mode" {
 
   assert {
     condition     = alltrue([for p in ["10.0.0.0/22", "10.0.8.0/22", "10.200.0.0/22", "10.100.0.0/24", "10.100.2.0/24", "172.20.2.0/26"] : contains(module.labfw[0].dns_clients, p)])
-    error_message = "labfw serves (DNS proxy, NSG) the hub, the management and client VNets and every cell of firewall_exposures."
+    error_message = "labfw serves (DNS proxy, NSG) the hub, the management and client VNets and every cell of firewall_environments."
   }
 
   assert {
@@ -395,7 +392,7 @@ run "labfw_mode" {
 
   assert {
     condition = (
-      contains([for r in one([for c in azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-int"].network_rule_collection : c if c.name == "dev-int-network"]).rule : r.name], "management-to-private-endpoints") &&
+      contains([for r in one([for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].network_rule_collection : c if c.name == "dev-network"]).rule : r.name], "management-to-private-endpoints") &&
       contains([for r in one([for c in azurerm_firewall_policy_rule_collection_group.parent_platform[0].network_rule_collection : c if c.name == "platform-network"]).rule : r.name], "management-to-monitor-private-link")
     )
     error_message = "The management network and the VPN's clients reach the environment's private endpoints and the Azure Monitor Private Link scope (no public network access)."
@@ -412,12 +409,12 @@ run "labfw_mode" {
   }
 
   assert {
-    condition     = keys(azurerm_firewall_policy.exposure) == ["int"] && length([for c in azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-int"].network_rule_collection : c if anytrue([for r in c.rule : r.name == "corporate-to-zones"])]) == 1
-    error_message = "the internal exposure's child policy lets the corporate network reach its zones' gateways."
+    condition     = azurerm_firewall_policy.child[0].name == "afwp-hub-int-germanywestcentral" && length([for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].network_rule_collection : c if anytrue([for r in c.rule : r.name == "corporate-to-zones"])]) == 1
+    error_message = "the child policy keeps the lab's name and lets the corporate network reach the internal zones' gateways."
   }
   assert {
     condition = (
-      toset([for r in one([for c in azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-int"].network_rule_collection : c if c.name == "dev-int-network"]).rule : "${r.name} ${join(",", r.protocols)} ${join(",", r.destination_ports)}" if startswith(r.name, "system-pool") || startswith(r.name, "zones-")]) == toset([
+      toset([for r in one([for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].network_rule_collection : c if c.name == "dev-network"]).rule : "${r.name} ${join(",", r.protocols)} ${join(",", r.destination_ports)}" if startswith(r.name, "system-pool") || startswith(r.name, "zones-")]) == toset([
         "system-pool-to-zones TCP *",
         "system-pool-ping-zones ICMP *",
         "zones-to-cluster-dns TCP,UDP 53",
@@ -426,7 +423,7 @@ run "labfw_mode" {
         "zones-to-cilium-health TCP 4240",
         "zones-ping-system-pool ICMP *",
       ]) &&
-      [for r in one([for c in azurerm_firewall_policy_rule_collection_group.exposure_environment["dev-int"].network_rule_collection : c if c.name == "dev-int-network"]).rule : length(r.source_ip_groups) if r.name == "zones-to-cluster-dns"][0] == 2
+      [for r in one([for c in azurerm_firewall_policy_rule_collection_group.environment["dev"].network_rule_collection : c if c.name == "dev-network"]).rule : length(r.source_ip_groups) if r.name == "zones-to-cluster-dns"][0] == 2
     )
     error_message = "The Kubernetes flows between the system pool and the zones are network rules of the environment (design D73): the platform's side reaches the zones on TCP and ICMP, a zone reaches the system pool on 53, 443, istiod's 15012 and Cilium's health alone."
   }
@@ -476,7 +473,8 @@ run "labfw_mode_vpn_and_dns_proxy" {
   command = plan
 
   variables {
-    network_mode = "labfw"
+    network_mode              = "labfw"
+    firewall_applications_dir = "tests/no-applications"
     labfw = {
       spoke_dns_proxy = true
       vpn = {
@@ -484,16 +482,12 @@ run "labfw_mode_vpn_and_dns_proxy" {
         peers   = [{ name = "agent-1", public_key = "dGVzdHRlc3R0ZXN0dGVzdHRlc3R0ZXN0dGVzdHRlc3Q=", allowed_ips = ["10.0.12.10/32"] }]
       }
     }
-    firewall_exposures = {
-      ext = {
-        environments = {
-          dev = {
-            system_prefixes    = ["172.21.0.0/24"]
-            platform_key_vault = "kv-onek8s-dev-platform"
-            zones = {
-              ext-fi = { prefixes = ["172.21.3.0/24"], key_vault = "kv-onek8s-dev-ext-fi" }
-            }
-          }
+    firewall_environments = {
+      dev = {
+        system_prefixes    = ["172.21.0.0/24"]
+        platform_key_vault = "kv-onek8s-dev-platform"
+        zones = {
+          ext-fi = { prefixes = ["172.21.3.0/24"], key_vault = "kv-onek8s-dev-ext-fi" }
         }
       }
     }
@@ -552,8 +546,8 @@ run "labfw_mode_needs_policies" {
   command = plan
 
   variables {
-    network_mode       = "labfw"
-    firewall_exposures = {}
+    network_mode              = "labfw"
+    firewall_policies_enabled = false
   }
 
   expect_failures = [var.labfw]

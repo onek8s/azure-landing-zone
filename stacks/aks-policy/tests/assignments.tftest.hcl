@@ -193,24 +193,18 @@ run "display_names_fit" {
   }
 }
 
-run "zones_of_another_exposure_refused" {
+run "both_exposures_zones_in_one_subscription" {
   command = plan
   variables {
-    exposure        = "ext"
-    isolation_zones = ["ext-fi", "int-fi"]
-  }
-  expect_failures = [var.exposure]
-}
-
-run "an_external_subscription_has_external_zones" {
-  command = plan
-  variables {
-    exposure        = "ext"
-    isolation_zones = ["ext-fi", "ext-se"]
+    isolation_zones = ["int-fi", "int-se", "ext-fi", "ext-se"]
   }
   assert {
-    condition     = !contains(keys(azurerm_policy_definition.kubernetes_mutation), "zone-node-selector-int-fi") && contains(keys(azurerm_policy_definition.kubernetes_mutation), "zone-node-selector-ext-se")
-    error_message = "An external subscription gets no internal zone's mutations."
+    condition     = contains(keys(azurerm_policy_definition.kubernetes_mutation), "zone-node-selector-int-fi") && contains(keys(azurerm_policy_definition.kubernetes_mutation), "zone-node-selector-ext-se")
+    error_message = "Internal and external zones share the environment's subscription and clusters (design v5.4): each gets its mutations."
+  }
+  assert {
+    condition     = contains(jsondecode(azurerm_subscription_policy_assignment.aks["k8s-internal-load-balancers"].parameters).excludedNamespaces.value, "ext-fi-gateway") && !contains(jsondecode(azurerm_subscription_policy_assignment.aks["k8s-internal-load-balancers"].parameters).excludedNamespaces.value, "int-fi-gateway")
+    error_message = "An external zone's gateway may have a public load balancer; an internal zone's may not."
   }
 }
 

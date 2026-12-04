@@ -180,8 +180,6 @@ variable "labfw" {
     vm_size         = optional(string, "Standard_B2ats_v2") # 2 vCPU / 1 GiB, the smallest Basv2 size (B1ls is often capacity-restricted)
     arch            = optional(string, "x64")
     subnet_prefix   = optional(string, "10.0.1.0/26") # 10.0.0.0/26 stays free for AzureFirewallSubnet
-    # The exposure whose child Firewall Policy (main.firewall.policies.tf) labfw enforces, with the parent
-    policy_exposure = optional(string, "ext")
     # Spokes use labfw's DNS proxy as DNS server. Off: Azure DNS with the hub zones linked, as in sandbox mode
     spoke_dns_proxy = optional(bool, false)
     # onek8s/azure-lab-fw's OIDC app: Virtual Machine Contributor on the labfw resource group for its Run Command
@@ -228,15 +226,15 @@ variable "labfw" {
   default     = {}
   description = "labfw (onek8s/azure-lab-fw) in the hub, network mode labfw only (main.labfw.tf)."
   validation {
-    condition     = var.network_mode != "labfw" || (var.firewall_policies_enabled && contains(keys(var.firewall_exposures), var.labfw.policy_exposure))
-    error_message = "network mode labfw enforces the child Firewall Policy of labfw.policy_exposure: turn on firewall_policies_enabled and define that exposure in firewall_exposures."
+    condition     = var.network_mode != "labfw" || var.labfw == null || var.firewall_policies_enabled
+    error_message = "network mode labfw enforces the child Firewall Policy (main.firewall.policies.tf): turn on firewall_policies_enabled."
   }
 }
 
 variable "firewall_policies_enabled" {
   type        = bool
   default     = true
-  description = "The parent Firewall Policy and a child per exposure (main.firewall.policies.tf, design D53), in every network mode: without an associated Firewall they cost nothing and can be reviewed in the Azure portal."
+  description = "The parent Firewall Policy and the hub Firewall's child policy (main.firewall.policies.tf, design section 5.1), in every network mode: without an associated Firewall they cost nothing and can be reviewed in the Azure portal."
 }
 
 variable "service_tag_region" {
@@ -273,7 +271,7 @@ variable "platform_source_fqdns" {
 variable "firewall_applications_dir" {
   type        = string
   default     = "firewall-applications"
-  description = "The directory, relative to this stack, of the per-application egress files: <env>-<exposure>/<namespace>.yaml (design D61, firewall-applications/README.md)."
+  description = "The directory, relative to this stack, of the per-application egress files: <env>/<namespace>.yaml (design D61, firewall-applications/README.md)."
   nullable    = false
 }
 
@@ -288,33 +286,42 @@ landing zone's own ranges (the hub's, the cells') to translate everything that l
 DESCRIPTION
 }
 
-variable "firewall_exposures" {
+variable "firewall_environments" {
   type = map(object({
-    # The internal exposure has the corporate path (the client VNet); every other exposure gets a parent deny to it
-    corporate = optional(bool, false)
-    # Environment => its cells of this exposure (onek8s/aks-terraform shared/envs/<env>.tfvars, cells.tf)
-    environments = map(object({
-      system_prefixes = list(string) # every cell's snet-system (and snet-apiserver, if a cell has one)
-      # The environment's other networks behind the hub: the private endpoints of its vaults and registry
-      # (aks-terraform shared/ private_endpoints), routed through labfw like the cells
-      shared_prefixes    = optional(list(string), [])
-      platform_key_vault = string
-      container_registry = optional(string) # public environment ACR (lab); null with its private endpoint
-      # The Grafana collectors' destinations on the Internet (D48); empty with a private endpoint in the hub
-      observability_fqdns = optional(list(string), [])
-      # The environment's published names (`<app>.<zone>.<published_domain>`): what no zone reaches unless an
-      # application's rule file names it - the deny that answers last, at once, instead of a timeout. Null: no such rule.
-      published_domain = optional(string)
-      zones = map(object({
-        prefixes  = list(string) # the zone's /24 in every cell: nodes and internal load balancer
-        key_vault = string
-        # aks-fluxcd-platform policy/egress-allow-lists.yaml: what the zone's applications may reach
-        fqdn_allow_list = optional(list(string), [])
-      }))
+    # The environment's cells (onek8s/aks-terraform shared/envs/<env>.tfvars, cells.tf): every isolation zone of either
+    # exposure, side by side (design v5.4)
+    system_prefixes = list(string) # every cell's snet-system (and snet-apiserver, if a cell has one)
+    # The environment's other networks behind the hub: the private endpoints of its vaults and registry
+    # (aks-terraform shared/ private_endpoints), routed through labfw like the cells
+    shared_prefixes    = optional(list(string), [])
+    platform_key_vault = string
+    container_registry = optional(string) # public environment ACR (lab); null with its private endpoint
+    # The Grafana collectors' destinations on the Internet (D48); empty with a private endpoint in the hub
+    observability_fqdns = optional(list(string), [])
+    # The environment's published names (`<app>.<zone>.<published_domain>`): what no zone reaches unless an
+    # application's rule file names it - the deny that answers last, at once, instead of a timeout. Null: no such rule.
+    published_domain = optional(string)
+    # `<exposure>-<country>`: an `int-` zone is reached from the corporate network, an `ext-` zone from the internet
+    # and reaches neither the corporate network nor an internal zone (the parent policy's guard rails, R1)
+    zones = map(object({
+      prefixes  = list(string) # the zone's /24 in every cell: nodes and internal load balancer
+      key_vault = string
+      # aks-fluxcd-platform policy/egress-allow-lists.yaml: what the zone's applications may reach
+      fqdn_allow_list = optional(list(string), [])
     }))
   }))
   default     = {}
-  description = "Exposure (int / ext) => the environments' cells whose rules its child Firewall Policy holds."
+  description = "Environment => its cells, whose rules the child Firewall Policy holds in a rule collection group of the environment."
+  validation {
+    condition     = alltrue(flatten([for s in values(var.firewall_environments) : [for zone in keys(s.zones) : can(regex("^(int|ext)-[a-z0-9]+$", zone))]]))
+    error_message = "A zone is named <exposure>-<country>: int-<country> or ext-<country>."
+  }
+}
+
+variable "firewall_child_policy_name" {
+  type        = string
+  default     = null
+  description = "The child Firewall Policy's name; null: afwp-hub-aks-<location>. The lab keeps the name its policy had when it was the internal exposure's (afwp-hub-int-<location>), so labfw's policy is never replaced."
 }
 
 variable "monitor_private_link" {
