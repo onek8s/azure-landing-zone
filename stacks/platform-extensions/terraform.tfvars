@@ -43,8 +43,10 @@ firewall_environments = {
     # dev-int-stateless-az3: snet-system, which also holds the private API server's Private Link endpoint (reached
     # from the management network and the labfw VPN), and snet-system-pods; the pods keep their own addresses all
     # the way to labfw.
-    system_prefixes    = ["10.100.0.0/24", "100.64.0.0/20"]
-    shared_prefixes    = ["172.20.2.0/26"] # snet-shared-pe: the vaults', Foundry's and the state account's private endpoints
+    system_prefixes = ["10.100.0.0/24", "100.64.0.0/20"]
+    # snet-shared-pe (the platform vault's, Foundry's and the state account's private endpoints) and each zone's
+    # snet-<zone>-pe (its vault's; aks-terraform shared/ private_endpoints.zone_address_prefixes, design 3.1)
+    shared_prefixes    = ["172.20.2.0/26", "172.20.2.64/28", "172.20.2.80/28"]
     platform_key_vault = "kv-onek8s-gwc-platform"
     # Basic, public (design D62): the container-registry rule lets the cells reach its endpoint and its storage
     container_registry = "acronek8sdev"
