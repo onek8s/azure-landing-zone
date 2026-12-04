@@ -3,11 +3,9 @@ environment     = "dev"
 location        = "germanywestcentral"
 subscription_id = "3b9f032a-0165-4b8c-9e1e-d7a664c661a8" # sub-aks-dev
 
-# Internal and external workloads have a subscription and clusters each (design decision D52).
-# sub-aks-dev plays sub-aks-dev-int since 2026-10-15: its clusters hold the internal zones only, so the zone
-# policies know only those - a namespace or pod naming an external zone is refused here. Both countries are
-# enabled; the lab's one cell, az3, runs Sweden's int-se.
-exposure        = "int"
+# The environment's isolation zones, internal and external alike (design v5.3: the exposure is the zone's alone, one
+# subscription and one set of clusters per environment). The lab runs two internal zones in its one cell, az3; an
+# external zone (ext-<country>) is added here as well, next to them.
 isolation_zones = ["int-fi", "int-se"]
 
 # DoNotEnforce until phase 3 (acceptance testing), then Default – together with policy_enforcement_mode in

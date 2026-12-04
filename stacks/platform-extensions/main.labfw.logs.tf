@@ -1,7 +1,7 @@
 # labfw's log summaries (OneK8s design section 5.1, decision D84; modules/firewall-log-summaries): three summary rules
 # in labfw's workspace (log-labfw-<location>) aggregate LabfwFirewallLog_CL into FirewallDeniedFlows_CL and
 # FirewallRuleHits_CL (hourly) and FirewallZoneTraffic_CL (daily), each source attributed to its environment and zone
-# from the prefixes the Firewall Policies' IP groups hold - a new zone or cell in firewall_exposures is attributed from
+# from the prefixes the Firewall Policies' IP groups hold - a new zone or cell in firewall_environments is attributed from
 # its first flow. The egress agent keeps reading the raw table.
 locals {
   labfw_log_summaries = local.labfw && var.labfw.log_analytics.enabled && var.labfw.log_analytics.summaries.enabled

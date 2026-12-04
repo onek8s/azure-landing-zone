@@ -68,7 +68,7 @@ Switching an existing lab to `labfw`:
 4. aks-terraform's cells follow with their `hub` setting (peering, route tables, DNS): Deploy `dev-shared`, then
    the cells. AKS's outbound type cannot change on a running cluster, so a cell is built again. What the cells
    reach is the parent's `rcg-platform` (AKS FQDN tag, the API servers by the region's `AzureCloud` tag, the
-   platform's chart and image sources: `platform_source_fqdns`) and the exposure's child policy.
+   platform's chart and image sources: `platform_source_fqdns`) and the child policy's `rcg-aks-<env>`.
 
 The cells' public load balancers do not work behind labfw (answers leave by the default route, not the load
 balancer: asymmetric routing), so an internal cell has no public entry point - no platform gateway and no Flux

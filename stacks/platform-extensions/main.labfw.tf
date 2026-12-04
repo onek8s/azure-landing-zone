@@ -1,6 +1,6 @@
 # Network mode "labfw": firewall mode with labfw (onek8s/azure-lab-fw, modules/labfw) in the hub instead of Azure
-# Firewall. It enforces the exposure's child Firewall Policy of main.firewall.policies.tf together with the parent -
-# the same policies a hub Firewall would get (D53) - and holds the build tenant's egress rules in the parent
+# Firewall. It enforces the child Firewall Policy of main.firewall.policies.tf together with the parent -
+# the same policies a hub Firewall would get - and holds the build tenant's egress rules in the parent
 # (main.firewall.tf). The management and client VNets here and the AKS cells of onek8s/aks-terraform (shared/,
 # `hub`: peered to the hub only, 0.0.0.0/0 to labfw, its DNS proxy) send everything to it like to the Firewall.
 #
@@ -9,7 +9,7 @@
 locals {
   labfw_vpn      = local.labfw && var.labfw.vpn.enabled
   labfw_vpn_pool = local.labfw_vpn ? [cidrsubnet(var.labfw.vpn.address, 0, 0)] : []
-  # Routed through labfw: the hub, the spokes of this stack and every exposure's cells (firewall_exposures) - its DNS
+  # Routed through labfw: the hub, the spokes of this stack and every environment's cells (firewall_environments) - its DNS
   # proxy clients and what its NSG lets in
   labfw_cell_prefixes    = distinct(flatten([for s in values(local.firewall_spokes) : concat(s.system_prefixes, s.shared_prefixes, flatten([for z in values(s.zones) : z.prefixes]))]))
   labfw_trusted_prefixes = concat(local.hub_vnet.address_space, [var.management_address_space, var.client_address_space], local.labfw_cell_prefixes)
@@ -27,7 +27,7 @@ module "labfw" {
   resource_group_name = "rg-hub-labfw-${var.location}"
   hub_virtual_network = local.hub_vnet
   subnet_prefix       = var.labfw.subnet_prefix
-  policy_id           = azurerm_firewall_policy.exposure[var.labfw.policy_exposure].id
+  policy_id           = azurerm_firewall_policy.child[0].id
   trusted_prefixes    = local.labfw_trusted_prefixes
   vm_size             = var.labfw.vm_size
   arch                = var.labfw.arch
@@ -54,7 +54,7 @@ module "labfw" {
   # The policy hierarchy is complete before labfw first reads it
   depends_on = [
     azurerm_firewall_policy_rule_collection_group.build_tenant,
-    azurerm_firewall_policy_rule_collection_group.exposure_environment,
+    azurerm_firewall_policy_rule_collection_group.environment,
   ]
 }
 

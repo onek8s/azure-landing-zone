@@ -12,7 +12,7 @@ and where the code implements them. Four repositories share the work:
 
 | # | Requirement | Implemented in | Status |
 |---|---|---|---|
-| R1 | int / ext isolation by subscription and cluster (D52) | `exposure` (`int`/`ext`) in aks-terraform's root module and `shared/` and in `stacks/aks-policy`, validated: every zone, namespace and policy of a subscription is of its exposure; aks-fluxcd-platform `clusters/<cluster>`, `external-dns/internal`; the Isolation tests' R1 step (one exposure per cluster and subscription) | Built for both; the lab runs `int` (2026-10-15): `sub-aks-dev` plays `sub-aks-dev-int`, only `aks-dev-int-stateless-az3` (Sweden's `int-se`) in germanywestcentral; no external subscription in the build tenant now |
+| R1 | int / ext isolation at the isolation zone level (design v5.3, 2026-12-04; before: by subscription and cluster, D52) | The zone's name `<exposure>-<country>`: one subscription, hub Firewall and set of cells per environment carry zones of both. `stacks/platform-extensions` `firewall_environments`: the corporate network reaches the `int-` zones' gateways, the parent's `exposure-guard-rails` deny every `ext-` zone the corporate network and the `int-` zones; `stacks/aks-policy` excludes the `ext-` zones' gateway namespaces from `k8s-internal-load-balancers`; aks-terraform's NSGs per zone (`shared/cells.tf`) and pool names (`e` before an external zone's country); aks-fluxcd-platform `zone_exposure` per zone | Built; the lab runs two internal zones in `sub-aks-dev`, `aks-dev-int-stateless-az3` (names kept from before v5.3: a rename rebuilds the cell); no external zone yet |
 | R2 | Country isolation (node pool + network) | aks-terraform `shared/` `isolation_zones`: per cell one /24 per zone (nodes, internal load balancer) and a /20 of the pod address space (pods), own NSGs and vault; aks-fluxcd-platform `infrastructure/zones` | Built |
 | R3 | Key Vault + network + nodes per zone | aks-terraform `shared/`: a vault per zone (`zone_key_vault_names`), a node, pod and ILB subnet with its own NSG per zone and cell; aks-terraform: the zone's classic node pools (`zone_node_pools`) in its own subnets | Built |
 | R4 | Only Kubernetes-mandatory flows between zones | NSGs per subnet (aks-terraform `shared/cells.tf`, the flows of section 2.4); Cilium baseline per zone (aks-fluxcd-platform `infrastructure/zones/cilium.yaml`) | Built (NSG + Cilium); no Firewall in the lab's `sandbox` network mode. Design D53 (2026-10-14) puts a hub VNet and Azure Firewall per exposure with no route between them; its Firewall Policies are built ahead of the Firewalls (`stacks/platform-extensions/main.firewall.policies.tf`, 2026-10-14, in every network mode, no Firewall associated): parent `afwp-hub-parent-<region>` (Premium, threat intelligence and IDPS Deny, platform FQDNs, the exposure guard rails) and the child `afwp-hub-ext-<region>` with the cells' real prefixes, reviewable in the portal. Network mode `labfw` (2026-10-15) enforces them without an Azure Firewall: labfw ([onek8s/azure-lab-fw](https://github.com/onek8s/azure-lab-fw), `modules/labfw`, cloud-init vendored) in the hub enforces `afwp-hub-ext-<region>` with its parent for the management and client VNets and - since 2026-10-15, the lab's network mode - the cells too (aks-terraform `shared/` `hub`: hub peering, `0.0.0.0/0` to labfw, its DNS proxy), enforcing `afwp-hub-int-<region>` with its parent. `main.firewall.tf` (firewall mode only) still holds the old per-environment rules with the removed NGINXaaS edge rules - drop it when `firewall` mode associates the Firewalls with the new policies |
@@ -65,7 +65,7 @@ reported as *audit only*.
 3. **The cells are routed through labfw, not Azure Firewall.** Since 2026-10-15 the lab's `labfw` mode peers the
    aks-terraform cells to the hub and sends `0.0.0.0/0` to labfw (AKS outbound type `userDefinedRouting`), with
    labfw's DNS proxy - the routing of `firewall` mode. A cell behind it has no working public load balancer
-   (asymmetric routing), which suits the internal exposure the lab now runs; an external cell would need DNAT.
+   (asymmetric routing), which suits the internal zones the lab runs; an external zone's gateway would need DNAT.
 6. **labfw instead of Azure Firewall in the lab.** Network mode `labfw` puts a small VM in the hub that reads the
    D53 Firewall Policies from ARM and enforces them (nftables, DNS proxy, transparent proxy), at roughly a
    thirtieth of Azure Firewall Basic's cost; the policies stay the source of truth, so `firewall` mode can take
@@ -89,6 +89,6 @@ reported as *audit only*.
 
 The backlog of the whole platform, in priority order, is in design section 7.1
 ([Backlog, in priority order](https://github.com/onek8s/onek8s.github.io/blob/main/archive/7.1-implementation-project-and-acceptance-testing.md)).
-This repository's items: #1 promote the remaining Azure Policy rules to deny, #2 the external hub and Firewall in
-`firewall` mode with `main.firewall.tf` rewritten (parent policy + child per exposure, no edge / NGINXaaS rules),
-#4 the management VNet path to a private API server, #7 the internal hub and `sub-aks-dev-int`.
+This repository's items: #1 promote the remaining Azure Policy rules to deny, #2 the hub's Azure Firewall in
+`firewall` mode with `main.firewall.tf` rewritten (parent policy + the one child policy, no edge / NGINXaaS rules),
+#4 the management VNet path to a private API server.
