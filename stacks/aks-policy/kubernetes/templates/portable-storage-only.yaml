@@ -1,6 +1,8 @@
 # A cluster with storage (the stateful cluster): the applications' claims use the platform's
-# StorageClass, whose disks outlive the cluster (aks-fluxcd-platform infrastructure/storage), and
-# nothing else - a claim with no class gets AKS's `default` from the API server and is refused like
+# StorageClass of their own isolation zone, `<storageClassName>-<zone>` for a `<zone>-*` namespace,
+# whose disks outlive the cluster and are encrypted with the zone's own key (aks-fluxcd-platform
+# infrastructure/storage, design section 4.2), and nothing else - not another zone's class, so no
+# zone's data is written under another zone's key. A namespace of no zone has no class - a claim with no class gets AKS's `default` from the API server and is refused like
 # any other; an inline `csi` volume, which reaches a driver without a claim, is refused too. The
 # restricted Pod Security Standard already refuses the in-tree azureDisk and azureFile volumes.
 #
@@ -11,7 +13,7 @@ kind: ConstraintTemplate
 metadata:
   name: k8splatformportablestorage
   annotations:
-    description: PersistentVolumeClaims use the platform's portable StorageClass; no inline csi volumes.
+    description: PersistentVolumeClaims use the platform's portable StorageClass of the namespace's isolation zone; no inline csi volumes.
 spec:
   crd:
     spec:
@@ -23,7 +25,12 @@ spec:
           properties:
             storageClassName:
               type: string
-              description: The one StorageClass application claims may use.
+              description: The platform's StorageClass name; a zone's namespaces claim <storageClassName>-<zone>.
+            zones:
+              type: array
+              items:
+                type: string
+              description: The isolation zones; the namespaces <zone>-* are theirs.
   targets:
     - target: admission.k8s.gatekeeper.sh
       rego: |
@@ -37,13 +44,26 @@ spec:
           name := claim.spec.storageClassName
         } else := "none"
 
+        # The class of the namespace's zone: none for a namespace of no zone.
+        wanted := {sprintf("%v-%v", [input.parameters.storageClassName, z]) |
+          z := object.get(input.parameters, "zones", [])[_]
+          startswith(input.review.object.metadata.namespace, sprintf("%v-", [z]))
+        }
+
         violation[{"msg": msg}] {
           not updating
           input.review.object.kind == "PersistentVolumeClaim"
-          wanted := input.parameters.storageClassName
           got := class_name(input.review.object)
-          got != wanted
-          msg := sprintf("PersistentVolumeClaim %v must use storageClassName: %v, whose disks outlive the cluster; %v is not allowed.", [input.review.object.metadata.name, wanted, got])
+          not wanted[got]
+          count(wanted) > 0
+          msg := sprintf("PersistentVolumeClaim %v must use storageClassName: %v, its zone's class, whose disks outlive the cluster and are encrypted with the zone's key; %v is not allowed.", [input.review.object.metadata.name, concat(", ", wanted), got])
+        }
+
+        violation[{"msg": msg}] {
+          not updating
+          input.review.object.kind == "PersistentVolumeClaim"
+          count(wanted) == 0
+          msg := sprintf("PersistentVolumeClaim %v: namespace %v is in no isolation zone, so it has no %v-<zone> StorageClass to claim.", [input.review.object.metadata.name, input.review.object.metadata.namespace, input.parameters.storageClassName])
         }
 
         violation[{"msg": msg}] {
@@ -51,5 +71,5 @@ spec:
           input.review.object.kind == "Pod"
           volume := input.review.object.spec.volumes[_]
           volume.csi
-          msg := sprintf("Pod %v cannot mount the inline csi volume %v. Use a PersistentVolumeClaim on the %v StorageClass.", [input.review.object.metadata.name, volume.name, input.parameters.storageClassName])
+          msg := sprintf("Pod %v cannot mount the inline csi volume %v. Use a PersistentVolumeClaim on its zone's %v-<zone> StorageClass.", [input.review.object.metadata.name, volume.name, input.parameters.storageClassName])
         }

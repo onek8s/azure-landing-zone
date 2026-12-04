@@ -4,7 +4,7 @@ metadata:
   name: data
   namespace: ext-fi-app
 spec:
-  storageClassName: portable-disk
+  storageClassName: portable-disk-ext-fi
   accessModes:
   - ReadWriteOnce
   resources:

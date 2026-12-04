@@ -28,3 +28,6 @@ spec:
     - '*-secrets'
   parameters:
     storageClassName: portable-disk
+    zones:
+    - ext-fi
+    - ext-se
