@@ -99,17 +99,10 @@ resource "azurerm_ip_group" "policy_client" {
   tags                = var.tags
 }
 
-# The groups of the former per-exposure spoke dev-int (before design v5.4), kept for one apply: the rule collection
-# groups move to ipg-dev-* first, since an orphaned group without create_before_destroy in its state is deleted before
-# the rules that name it change (IpGroupsHasFirewallPolicyReferences). Remove this once applied, which deletes them.
-locals {
-  firewall_retired_ip_groups = { for key in ["dev-int"] : key => local.firewall_spokes["dev"] if contains(keys(local.firewall_spokes), "dev") }
-}
-
 # Every node subnet and load balancer subnet of an environment's cells
 resource "azurerm_ip_group" "policy_cells" {
   provider            = azurerm.connectivity
-  for_each            = local.firewall_policies ? merge(local.firewall_spokes, local.firewall_retired_ip_groups) : {}
+  for_each            = local.firewall_policies ? local.firewall_spokes : {}
   name                = "ipg-${each.key}-cells"
   location            = var.location
   resource_group_name = azurerm_resource_group.firewall_policies[0].name
@@ -126,7 +119,7 @@ resource "azurerm_ip_group" "policy_cells" {
 # The system pools: Flux, the gateways, the External Secrets Operators and external-dns run there
 resource "azurerm_ip_group" "policy_system" {
   provider            = azurerm.connectivity
-  for_each            = local.firewall_policies ? merge(local.firewall_spokes, local.firewall_retired_ip_groups) : {}
+  for_each            = local.firewall_policies ? local.firewall_spokes : {}
   name                = "ipg-${each.key}-system"
   location            = var.location
   resource_group_name = azurerm_resource_group.firewall_policies[0].name
